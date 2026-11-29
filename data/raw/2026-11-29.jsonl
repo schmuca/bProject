@@ -1,2 +1,4 @@
 {"ts_utc":"2026-11-29T03:57:10Z","hex":"a19e68","reg":"N203NV","type":"A320","seats":186,"callsign":"AAY267","lat":35.430536,"lon":-82.539582,"alt_baro":2000,"gs":134.1,"track":339.94,"squawk":"4035","on_ground":false,"seen":0.1}
 {"ts_utc":"2026-11-29T03:57:10Z","hex":"a2679a","reg":"N254NV","type":"A320","seats":186,"callsign":"AAY648","lat":37.137451,"lon":-93.700698,"alt_baro":12375,"gs":330.3,"track":263.22,"squawk":"1137","on_ground":false,"seen":0.3}
+{"ts_utc":"2026-11-29T21:07:30Z","hex":"a17fb5","reg":"N196NV","type":"A320","seats":186,"callsign":"AAY87","lat":36.832643,"lon":-113.063049,"alt_baro":24000,"gs":391.2,"track":250.59,"squawk":"7060","on_ground":false,"seen":0.4}
+{"ts_utc":"2026-11-29T21:07:30Z","hex":"a2679a","reg":"N254NV","type":"A320","seats":186,"callsign":"AAY681","lat":47.660833,"lon":-117.388846,"alt_baro":6050,"gs":263.0,"track":152.85,"squawk":"6644","on_ground":false,"seen":1.0}
