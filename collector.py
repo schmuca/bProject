@@ -13,7 +13,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 API_BASE = "https://api.adsb.lol/v2/hex/"
-ROUTESET_URL = "https://api.adsb.lol/api/0/routeset"
 USER_AGENT = "allegiant-adsb-tracker/1.1 (research PoC)"
 REGISTRY_PATH = Path("fleet_registry.csv")
 OUTPUT_DIR = Path("data/raw")
@@ -75,8 +74,14 @@ def fetch_batch(hex_codes: list[str], api_key: str | None) -> tuple[list[dict], 
         return [], None
 
 
+ROUTESET_URLS = (
+    "https://api.adsb.lol/api/0/routeset",
+    "https://adsb.im/api/0/routeset",
+)
+
+
 def fetch_routes(aircraft_list: list[dict], api_key: str | None) -> dict[str, dict]:
-    """Batch-resolve origin/destination routes via adsb.lol /api/0/routeset (best-effort)."""
+    """Batch-resolve origin/destination routes via adsb.lol / adsb.im routeset (best-effort)."""
     planes_by_cs: dict[str, dict] = {}
     for ac in aircraft_list:
         callsign = (ac.get("flight") or "").strip()
@@ -93,33 +98,37 @@ def fetch_routes(aircraft_list: list[dict], api_key: str | None) -> dict[str, di
         return {}
 
     planes = list(planes_by_cs.values())
-    headers = {
-        "User-Agent": USER_AGENT,
-        "Accept": "application/json",
-        "Content-Type": "application/json",
-    }
-    if api_key:
-        headers["x-api-key"] = api_key
+    for endpoint in ROUTESET_URLS:
+        headers = {
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        }
+        if api_key and "adsb.lol" in endpoint:
+            headers["x-api-key"] = api_key
 
-    routes: dict[str, dict] = {}
-    for i in range(0, len(planes), BATCH_SIZE):
-        chunk = planes[i : i + BATCH_SIZE]
-        body = json.dumps({"planes": chunk}).encode("utf-8")
-        req = urllib.request.Request(ROUTESET_URL, data=body, headers=headers, method="POST")
-        try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                items = json.loads(resp.read().decode("utf-8"))
-                if isinstance(items, list):
-                    for item in items:
-                        cs = (item.get("callsign") or "").strip()
-                        if cs and item.get("airport_codes") not in (None, "", "unknown"):
-                            routes[cs] = item
-        except Exception as e:
-            print(f"[WARN] Routeset lookup failed (continuing without routes): {e}", file=sys.stderr)
-        if i + BATCH_SIZE < len(planes):
-            time.sleep(0.5)
+        routes: dict[str, dict] = {}
+        for i in range(0, len(planes), BATCH_SIZE):
+            chunk = planes[i : i + BATCH_SIZE]
+            body = json.dumps({"planes": chunk}).encode("utf-8")
+            req = urllib.request.Request(endpoint, data=body, headers=headers, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    items = json.loads(resp.read().decode("utf-8"))
+                    if isinstance(items, list):
+                        for item in items:
+                            cs = (item.get("callsign") or "").strip()
+                            if cs and item.get("airport_codes") not in (None, "", "unknown"):
+                                routes[cs] = item
+            except Exception as e:
+                print(f"[WARN] Routeset lookup failed on {endpoint}: {e}", file=sys.stderr)
+            if i + BATCH_SIZE < len(planes):
+                time.sleep(0.5)
 
-    return routes
+        if routes:
+            return routes
+
+    return {}
 
 
 def build_record(

@@ -1,0 +1,988 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Allegiant Air ADS-B Fleet Tracker</title>
+  <meta name="description" content="Live automated ADS-B fleet overview, interactive map, and telemetry archive for Allegiant Air." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --surface-subtle: #f1f3f6;
+      --border: #e2e6ec;
+      --text: #111827;
+      --text-muted: #5b6472;
+      --accent: #0f62fe;
+      --accent-soft: rgba(15, 98, 254, 0.1);
+      --c-b38m: #e06c1f;
+      --c-a320: #0f62fe;
+      --c-a319: #198754;
+      --c-warn: #c47f17;
+      --c-ok: #157f4b;
+      --shadow: 0 1px 2px rgba(16, 24, 40, 0.05);
+      --radius: 12px;
+    }
+
+    [data-theme="dark"] {
+      --bg: #0c1118;
+      --surface: #131a24;
+      --surface-subtle: #192230;
+      --border: #253041;
+      --text: #eef2f7;
+      --text-muted: #8e9cb1;
+      --accent: #4c9aff;
+      --accent-soft: rgba(76, 154, 255, 0.14);
+      --c-b38m: #f59247;
+      --c-a320: #4c9aff;
+      --c-a319: #34c38f;
+      --c-warn: #f0b429;
+      --c-ok: #34c38f;
+      --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 14px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .mono {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .page {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 20px 18px 48px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    /* Header */
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .brand p {
+      margin: 3px 0 0;
+      color: var(--text-muted);
+      font-size: 13px;
+    }
+
+    .header-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-muted);
+      font-size: 12px;
+      text-decoration: none;
+    }
+
+    .chip strong { color: var(--text); font-weight: 600; }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease;
+    }
+
+    .btn:hover { background: var(--surface-subtle); }
+
+    .btn.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    /* KPI Strip */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    @media (max-width: 860px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+    }
+
+    .kpi-card {
+      padding: 14px 16px;
+    }
+
+    .kpi-label {
+      font-size: 12px;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+
+    .kpi-value {
+      margin-top: 6px;
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .kpi-sub {
+      margin-top: 4px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    /* Main Layout */
+    .main-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.85fr) minmax(300px, 1fr);
+      gap: 16px;
+      align-items: start;
+    }
+
+    @media (max-width: 1024px) {
+      .main-grid { grid-template-columns: 1fr; }
+    }
+
+    .panel-head {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .panel-title {
+      font-size: 13px;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+    }
+
+    .toggle-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--text-muted);
+      cursor: pointer;
+      user-select: none;
+      margin-left: 4px;
+    }
+
+    #map {
+      width: 100%;
+      height: 490px;
+      background: var(--surface-subtle);
+      z-index: 1;
+    }
+
+    @media (max-width: 640px) {
+      #map { height: 360px; }
+    }
+
+    .map-footer {
+      padding: 10px 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+
+    /* Sidebar stack */
+    .side-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .panel-body {
+      padding: 14px 16px;
+    }
+
+    .bar-row {
+      margin-bottom: 12px;
+    }
+
+    .bar-row:last-child { margin-bottom: 0; }
+
+    .bar-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 12px;
+      margin-bottom: 5px;
+    }
+
+    .bar-track {
+      height: 8px;
+      border-radius: 999px;
+      background: var(--surface-subtle);
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 240ms ease;
+    }
+
+    .status-strip {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      text-align: center;
+    }
+
+    .status-box {
+      background: var(--surface-subtle);
+      border-radius: 8px;
+      padding: 8px 6px;
+    }
+
+    .status-box .num {
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    .status-box .lbl {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    /* Daily chart */
+    .daily-list {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .daily-row {
+      display: grid;
+      grid-template-columns: 74px 1fr 94px;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+    }
+
+    /* Tabs & Tables */
+    .tabs-bar {
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .tab-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .search-input {
+      padding: 6px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--text);
+      font-size: 12px;
+      width: 220px;
+      max-width: 100%;
+      outline: none;
+    }
+
+    .search-input:focus {
+      border-color: var(--accent);
+      background: var(--surface);
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      max-height: 460px;
+      overflow-y: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+
+    thead th {
+      position: sticky;
+      top: 0;
+      background: var(--surface-subtle);
+      color: var(--text-muted);
+      font-weight: 600;
+      text-align: left;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+      z-index: 2;
+    }
+
+    tbody td {
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    tbody tr.clickable { cursor: pointer; }
+    tbody tr.clickable:hover { background: var(--accent-soft); }
+
+    .num-col { text-align: right; }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    .badge-ok { background: rgba(21, 127, 75, 0.14); color: var(--c-ok); }
+    .badge-warn { background: rgba(196, 127, 23, 0.15); color: var(--c-warn); }
+    .badge-info { background: var(--accent-soft); color: var(--accent); }
+    .badge-muted { background: var(--surface-subtle); color: var(--text-muted); }
+
+    .leaflet-popup-content-wrapper {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+    }
+
+    .leaflet-popup-tip { background: var(--surface); }
+
+    .popup-grid {
+      display: grid;
+      grid-template-columns: auto auto;
+      gap: 3px 14px;
+      font-size: 12px;
+      margin-top: 6px;
+    }
+
+    .popup-k { color: var(--text-muted); }
+    .popup-v { font-family: "JetBrains Mono", monospace; text-align: right; }
+
+    .error-banner {
+      padding: 16px;
+      border-radius: var(--radius);
+      border: 1px solid var(--c-warn);
+      background: rgba(196, 127, 23, 0.1);
+      color: var(--text);
+      font-size: 13px;
+    }
+
+    footer {
+      text-align: center;
+      font-size: 12px;
+      color: var(--text-muted);
+      padding-top: 8px;
+    }
+
+    footer a { color: var(--accent); text-decoration: none; }
+    footer a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header>
+      <div class="brand">
+        <h1>Allegiant Air ADS-B Fleet Overview</h1>
+        <p>Automated fleet tracking, live snapshot map &amp; historical telemetry archive</p>
+      </div>
+      <div class="header-meta">
+        <span class="chip">Latest poll: <strong id="hdr-latest" class="mono">Loading…</strong></span>
+        <a class="chip" href="https://github.com/schmuca/bProject" target="_blank" rel="noopener">GitHub Repo</a>
+        <button id="theme-toggle" class="btn" type="button">Dark mode</button>
+      </div>
+    </header>
+
+    <div id="error-box" class="error-banner" style="display:none;"></div>
+
+    <!-- KPI Strip -->
+    <section class="kpi-grid" aria-label="Key metrics">
+      <div class="card kpi-card">
+        <div class="kpi-label">Latest Poll Active</div>
+        <div id="kpi-live" class="kpi-value">—</div>
+        <div id="kpi-live-sub" class="kpi-sub">—</div>
+      </div>
+      <div class="card kpi-card">
+        <div class="kpi-label">Fleet Utilization (Snapshot)</div>
+        <div id="kpi-util" class="kpi-value">—</div>
+        <div id="kpi-util-sub" class="kpi-sub">—</div>
+      </div>
+      <div class="card kpi-card">
+        <div class="kpi-label">Tracked Fleet Capacity</div>
+        <div id="kpi-fleet" class="kpi-value">—</div>
+        <div id="kpi-fleet-sub" class="kpi-sub">—</div>
+      </div>
+      <div class="card kpi-card">
+        <div class="kpi-label">Archive Totals</div>
+        <div id="kpi-archive" class="kpi-value">—</div>
+        <div id="kpi-archive-sub" class="kpi-sub">—</div>
+      </div>
+    </section>
+
+    <!-- Map + Sidebar -->
+    <section class="main-grid">
+      <div class="card" style="overflow:hidden;">
+        <div class="panel-head">
+          <h2 class="panel-title">Live Snapshot Map</h2>
+          <div class="controls">
+            <button class="btn type-btn active" data-type="ALL" type="button">All</button>
+            <button class="btn type-btn" data-type="B38M" type="button">B38M</button>
+            <button class="btn type-btn" data-type="A320" type="button">A320</button>
+            <button class="btn type-btn" data-type="A319" type="button">A319</button>
+            <label class="toggle-label"><input id="chk-ground" type="checkbox" checked /> Ground</label>
+            <label class="toggle-label"><input id="chk-trails" type="checkbox" checked /> 24h trails</label>
+            <label class="toggle-label"><input id="chk-bases" type="checkbox" checked /> Bases</label>
+          </div>
+        </div>
+        <div id="map"></div>
+        <div class="map-footer">
+          <div class="legend">
+            <span class="legend-item"><span class="dot" style="background:var(--c-b38m)"></span>737 MAX 8-200 (B38M)</span>
+            <span class="legend-item"><span class="dot" style="background:var(--c-a320)"></span>Airbus A320</span>
+            <span class="legend-item"><span class="dot" style="background:var(--c-a319)"></span>Airbus A319</span>
+          </div>
+          <span id="map-count" class="mono">0 aircraft shown</span>
+        </div>
+      </div>
+
+      <div class="side-stack">
+        <div class="card">
+          <div class="panel-head">
+            <h2 class="panel-title">Fleet Breakdown &amp; Live Split</h2>
+            <span class="mono" style="font-size:12px;color:var(--text-muted);" id="fleet-total-badge">—</span>
+          </div>
+          <div class="panel-body">
+            <div id="fleet-bars"></div>
+            <div class="status-strip" id="fleet-status-strip"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="panel-head">
+            <h2 class="panel-title">Daily Tracking Activity</h2>
+            <span class="mono" style="font-size:12px;color:var(--text-muted);" id="daily-days-badge">—</span>
+          </div>
+          <div class="panel-body">
+            <div id="daily-chart" class="daily-list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Data Tables -->
+    <section class="card" style="overflow:hidden;">
+      <div class="tabs-bar">
+        <div class="tab-group">
+          <button class="btn tab-btn active" data-tab="live" type="button">Latest Snapshot</button>
+          <button class="btn tab-btn" data-tab="fleet" type="button">Full Fleet Roster</button>
+          <button class="btn tab-btn" data-tab="recent" type="button">Recent Pings</button>
+        </div>
+        <input id="search-input" class="search-input" type="search" placeholder="Filter by tail, callsign, type, route…" />
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead id="table-head"></thead>
+          <tbody id="table-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer>
+      Data collected from <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> &amp; reconciled with FAA / Planespotters fleet registry · Updated automatically via GitHub Actions.
+    </footer>
+  </div>
+
+  <script>
+    const BASES = [
+      ["LAS", 36.08, -115.15, "Las Vegas"],
+      ["SFB", 28.78, -81.24, "Orlando Sanford"],
+      ["PIE", 27.91, -82.69, "St. Pete-Clearwater"],
+      ["PGD", 26.92, -81.99, "Punta Gorda"],
+      ["AZA", 33.31, -111.66, "Phoenix-Mesa"],
+      ["CVG", 39.05, -84.67, "Cincinnati"],
+      ["IND", 39.72, -86.29, "Indianapolis"],
+      ["BNA", 36.12, -86.68, "Nashville"],
+      ["FLL", 26.07, -80.15, "Fort Lauderdale"],
+      ["SRQ", 27.39, -82.55, "Sarasota"],
+      ["PIT", 40.49, -80.23, "Pittsburgh"],
+      ["PVU", 40.22, -111.72, "Provo"],
+      ["AVL", 35.44, -82.54, "Asheville"],
+      ["GRR", 42.88, -85.52, "Grand Rapids"],
+      ["DSM", 41.53, -93.66, "Des Moines"],
+      ["VPS", 30.48, -86.53, "Destin-Ft. Walton"],
+      ["TYS", 35.81, -83.99, "Knoxville"],
+      ["ABE", 40.65, -75.44, "Allentown"]
+    ];
+
+    const state = {
+      data: null,
+      typeFilter: "ALL",
+      showGround: true,
+      showTrails: true,
+      showBases: true,
+      tab: "live",
+      search: "",
+      theme: localStorage.getItem("theme") || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+    };
+
+    let map, tileLayer, markersLayer, trailsLayer, basesLayer;
+    const markerByHex = new Map();
+
+    function typeColor(t) {
+      const style = getComputedStyle(document.documentElement);
+      if (t === "B38M") return style.getPropertyValue("--c-b38m").trim();
+      if (t === "A320") return style.getPropertyValue("--c-a320").trim();
+      if (t === "A319") return style.getPropertyValue("--c-a319").trim();
+      return style.getPropertyValue("--accent").trim();
+    }
+
+    function applyTheme(theme) {
+      state.theme = theme;
+      document.documentElement.setAttribute("data-theme", theme);
+      localStorage.setItem("theme", theme);
+      document.getElementById("theme-toggle").textContent = theme === "dark" ? "Light mode" : "Dark mode";
+      if (map) {
+        updateTileLayer();
+        if (state.data) renderMap();
+      }
+    }
+
+    function updateTileLayer() {
+      if (tileLayer) map.removeLayer(tileLayer);
+      const url = state.theme === "dark"
+        ? "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
+        : "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png";
+      tileLayer = L.tileLayer(url, {
+        attribution: "&copy; OpenStreetMap &copy; CARTO",
+        subdomains: "abcd",
+        maxZoom: 14
+      }).addTo(map);
+    }
+
+    function initMap() {
+      map = L.map("map", { zoomControl: true, preferCanvas: true }).setView([36.8, -94.5], 4);
+      updateTileLayer();
+      trailsLayer = L.layerGroup().addTo(map);
+      basesLayer = L.layerGroup().addTo(map);
+      markersLayer = L.layerGroup().addTo(map);
+    }
+
+    function planeIcon(color, track, onGround) {
+      const rot = track != null ? track : 0;
+      const svg = onGround
+        ? `<svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" fill="${color}" stroke="#ffffff" stroke-width="2"/></svg>`
+        : `<svg width="22" height="22" viewBox="-11 -11 22 22"><g transform="rotate(${rot})"><path d="M0,-9 L6.2,7 L0,3.5 L-6.2,7 Z" fill="${color}" stroke="#ffffff" stroke-width="1.3" stroke-linejoin="round"/></g></svg>`;
+      return L.divIcon({
+        html: svg,
+        className: "",
+        iconSize: onGround ? [16, 16] : [22, 22],
+        iconAnchor: onGround ? [8, 8] : [11, 11]
+      });
+    }
+
+    function fmtTs(ts) {
+      if (!ts) return "—";
+      return ts.replace("T", " ").replace("Z", " UTC");
+    }
+
+    function fmtAlt(p) {
+      if (p.on_ground) return "GND";
+      if (p.alt_baro == null) return "—";
+      return Number(p.alt_baro).toLocaleString() + " ft";
+    }
+
+    function fmtRate(r) {
+      if (r == null) return "—";
+      const n = Number(r);
+      return (n > 0 ? "+" : "") + n + " fpm";
+    }
+
+    function filteredSnapshot() {
+      if (!state.data) return [];
+      return (state.data.latest_snapshot || []).filter(p => {
+        if (state.typeFilter !== "ALL" && p.type !== state.typeFilter) return false;
+        if (!state.showGround && p.on_ground) return false;
+        return true;
+      });
+    }
+
+    function renderKPIs() {
+      const d = state.data;
+      const snap = d.latest_snapshot || [];
+      const airborne = snap.filter(p => !p.on_ground);
+      const ground = snap.filter(p => p.on_ground);
+      const fs = d.fleet_summary || {};
+      const activeCount = fs.active || fs.tracked || 1;
+      const utilPct = ((airborne.length / activeCount) * 100).toFixed(1);
+      const airborneSeats = airborne.reduce((s, p) => s + (p.seats || 0), 0);
+
+      document.getElementById("hdr-latest").textContent = fmtTs(d.latest_poll_ts);
+      document.getElementById("kpi-live").textContent = snap.length;
+      document.getElementById("kpi-live-sub").textContent = `${airborne.length} airborne · ${ground.length} on ground`;
+
+      document.getElementById("kpi-util").textContent = `${utilPct}%`;
+      document.getElementById("kpi-util-sub").textContent = `${airborneSeats.toLocaleString()} seats airborne now`;
+
+      document.getElementById("kpi-fleet").textContent = `${fs.tracked || 0} jets`;
+      document.getElementById("kpi-fleet-sub").textContent = `${(fs.total_seats || 0).toLocaleString()} total seats · ${fs.active || 0} active`;
+
+      document.getElementById("kpi-archive").textContent = (d.total_pings || 0).toLocaleString();
+      document.getElementById("kpi-archive-sub").textContent = `${d.total_polls || 0} polls across ${d.total_days || 0} day${d.total_days === 1 ? "" : "s"}`;
+    }
+
+    function renderSidebar() {
+      const d = state.data;
+      const fs = d.fleet_summary || {};
+      const snap = d.latest_snapshot || [];
+      const liveByType = {};
+      for (const p of snap) {
+        if (!p.on_ground) liveByType[p.type] = (liveByType[p.type] || 0) + 1;
+      }
+
+      document.getElementById("fleet-total-badge").textContent = `${fs.tracked || 0} tracked`;
+      const types = [
+        { code: "A320", name: "Airbus A320-214", count: (fs.by_type || {}).A320 || 0, color: "var(--c-a320)", cfg: "71×Y186 · 5×Y177" },
+        { code: "B38M", name: "Boeing 737 MAX 8-200", count: (fs.by_type || {}).B38M || 0, color: "var(--c-b38m)", cfg: "Y190" },
+        { code: "A319", name: "Airbus A319-100", count: (fs.by_type || {}).A319 || 0, color: "var(--c-a319)", cfg: "Y156" }
+      ];
+      const total = Math.max(1, fs.tracked || 1);
+
+      document.getElementById("fleet-bars").innerHTML = types.map(t => {
+        const live = liveByType[t.code] || 0;
+        return `
+          <div class="bar-row">
+            <div class="bar-head">
+              <span><strong>${t.name}</strong> <span style="color:var(--text-muted)">(${t.cfg})</span></span>
+              <span class="mono">${live} flying / ${t.count}</span>
+            </div>
+            <div class="bar-track">
+              <div class="bar-fill" style="width:${((t.count / total) * 100).toFixed(1)}%;background:${t.color};"></div>
+            </div>
+          </div>`;
+      }).join("");
+
+      document.getElementById("fleet-status-strip").innerHTML = `
+        <div class="status-box"><div class="num mono" style="color:var(--c-ok)">${fs.active || 0}</div><div class="lbl">Active</div></div>
+        <div class="status-box"><div class="num mono" style="color:var(--c-warn)">${fs.parked || 0}</div><div class="lbl">Parked</div></div>
+        <div class="status-box"><div class="num mono" style="color:var(--accent)">${fs.on_order || 0}</div><div class="lbl">On Order</div></div>
+      `;
+
+      // Daily activity (last 10 days)
+      const daily = (d.daily_stats || []).slice(-10).reverse();
+      document.getElementById("daily-days-badge").textContent = `${daily.length} day${daily.length === 1 ? "" : "s"}`;
+      const maxConc = Math.max(1, ...daily.map(x => x.max_concurrent_total || x.pings || 1));
+
+      document.getElementById("daily-chart").innerHTML = daily.map(day => {
+        const pct = Math.min(100, ((day.max_concurrent_total || 0) / maxConc) * 100);
+        return `
+          <div class="daily-row">
+            <span class="mono" style="color:var(--text-muted)">${day.date.slice(5)}</span>
+            <div class="bar-track"><div class="bar-fill" style="width:${pct.toFixed(1)}%;background:var(--accent);"></div></div>
+            <span class="mono num-col" title="${day.polls} polls · ${day.pings} pings">${day.max_concurrent_airborne} peak · ${day.pings}p</span>
+          </div>`;
+      }).join("") || `<div style="color:var(--text-muted);font-size:12px;">No daily logs yet.</div>`;
+    }
+
+    function renderMap() {
+      markersLayer.clearLayers();
+      trailsLayer.clearLayers();
+      basesLayer.clearLayers();
+      markerByHex.clear();
+
+      if (state.showBases) {
+        for (const [code, lat, lon, city] of BASES) {
+          L.circleMarker([lat, lon], {
+            radius: 3.5,
+            weight: 1,
+            color: state.theme === "dark" ? "#8e9cb1" : "#64748b",
+            fillColor: state.theme === "dark" ? "#8e9cb1" : "#64748b",
+            fillOpacity: 0.65
+          }).bindTooltip(`${code} — ${city}`, { direction: "top" }).addTo(basesLayer);
+        }
+      }
+
+      const snap = filteredSnapshot();
+      const visibleHexes = new Set(snap.map(p => p.hex));
+
+      if (state.showTrails && state.data.recent_tracks) {
+        for (const [hex, pts] of Object.entries(state.data.recent_tracks)) {
+          if (!visibleHexes.has(hex)) continue;
+          const ac = snap.find(p => p.hex === hex);
+          const latlngs = pts.map(pt => [pt[0], pt[1]]);
+          L.polyline(latlngs, {
+            color: typeColor(ac ? ac.type : ""),
+            weight: 1.8,
+            opacity: 0.45,
+            dashArray: "4 4"
+          }).addTo(trailsLayer);
+        }
+      }
+
+      let plotted = 0;
+      for (const p of snap) {
+        if (p.lat == null || p.lon == null) continue;
+        plotted++;
+        const color = typeColor(p.type);
+        const routeStr = p.route_iata || p.route_codes || "—";
+        const popupHtml = `
+          <div>
+            <strong class="mono" style="font-size:13px;">${p.callsign || p.reg}</strong>
+            <span class="mono" style="color:var(--text-muted);margin-left:6px;">${p.reg || ""} · ${p.type || ""}</span>
+            <div class="popup-grid">
+              <span class="popup-k">Route</span><span class="popup-v">${routeStr}</span>
+              <span class="popup-k">Altitude</span><span class="popup-v">${fmtAlt(p)}</span>
+              <span class="popup-k">Vert. Rate</span><span class="popup-v">${fmtRate(p.baro_rate)}</span>
+              <span class="popup-k">Ground Speed</span><span class="popup-v">${p.gs != null ? p.gs + " kt" : "—"}</span>
+              <span class="popup-k">Heading</span><span class="popup-v">${p.track != null ? Math.round(p.track) + "°" : "—"}</span>
+              <span class="popup-k">Seats</span><span class="popup-v">${p.seats || "—"} (${p.seat_config || ""})</span>
+              <span class="popup-k">Squawk</span><span class="popup-v">${p.squawk || "—"}</span>
+            </div>
+          </div>`;
+        const marker = L.marker([p.lat, p.lon], { icon: planeIcon(color, p.track, p.on_ground) })
+          .bindPopup(popupHtml)
+          .addTo(markersLayer);
+        markerByHex.set(p.hex, { marker, ping: p });
+      }
+
+      document.getElementById("map-count").textContent = `${plotted} aircraft shown`;
+    }
+
+    function focusAircraft(hex) {
+      const entry = markerByHex.get(hex);
+      if (!entry) return;
+      map.flyTo([entry.ping.lat, entry.ping.lon], 7, { duration: 0.6 });
+      entry.marker.openPopup();
+      document.getElementById("map").scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+
+    function renderTable() {
+      const head = document.getElementById("table-head");
+      const body = document.getElementById("table-body");
+      const q = state.search.trim().toLowerCase();
+
+      if (state.tab === "live") {
+        head.innerHTML = `<tr>
+          <th>Callsign</th><th>Tail</th><th>Type</th><th>Route</th>
+          <th class="num-col">Alt (ft)</th><th class="num-col">V/S</th>
+          <th class="num-col">GS (kt)</th><th class="num-col">Hdg</th><th>Squawk</th>
+        </tr>`;
+        const rows = filteredSnapshot()
+          .filter(p => !q || `${p.callsign} ${p.reg} ${p.type} ${p.sub_type || ""} ${p.route_codes || ""} ${p.route_iata || ""}`.toLowerCase().includes(q))
+          .sort((a, b) => (a.on_ground - b.on_ground) || (b.alt_baro || 0) - (a.alt_baro || 0));
+
+        body.innerHTML = rows.map(p => `
+          <tr class="clickable" data-hex="${p.hex}">
+            <td class="mono"><strong>${p.callsign || "—"}</strong></td>
+            <td class="mono">${p.reg || "—"}</td>
+            <td><span class="dot" style="background:${typeColor(p.type)};margin-right:6px;"></span><span class="mono">${p.type || "—"}</span></td>
+            <td class="mono">${p.route_iata || p.route_codes || "—"}</td>
+            <td class="mono num-col">${fmtAlt(p)}</td>
+            <td class="mono num-col">${fmtRate(p.baro_rate)}</td>
+            <td class="mono num-col">${p.gs != null ? p.gs : "—"}</td>
+            <td class="mono num-col">${p.track != null ? Math.round(p.track) + "°" : "—"}</td>
+            <td class="mono" style="color:var(--text-muted)">${p.squawk || "—"}</td>
+          </tr>`).join("") || `<tr><td colspan="9" style="text-align:center;color:var(--text-muted);padding:20px;">No matching aircraft in latest snapshot.</td></tr>`;
+
+        body.querySelectorAll("tr[data-hex]").forEach(tr => {
+          tr.onclick = () => focusAircraft(tr.dataset.hex);
+        });
+      } else if (state.tab === "fleet") {
+        head.innerHTML = `<tr>
+          <th>Tail</th><th>Ship #</th><th>Sub-Type</th><th>Seats</th><th>Status</th>
+          <th>Live / Last Seen</th><th>Last Flight</th><th>Owner / Remarks</th>
+        </tr>`;
+        const rows = (state.data.fleet_roster || [])
+          .filter(a => state.typeFilter === "ALL" || a.aircraft_type === state.typeFilter)
+          .filter(a => !q || `${a.registration} ${a.icao_hex} ${a.sub_type} ${a.aircraft_type} ${a.status} ${a.owner} ${a.remarks} ${a.last_callsign || ""}`.toLowerCase().includes(q));
+
+        body.innerHTML = rows.map(a => {
+          const stClass = a.status === "ACTIVE" ? "badge-ok" : a.status === "PARKED" ? "badge-warn" : "badge-info";
+          const liveBadge = a.in_latest_poll
+            ? `<span class="badge badge-ok">${a.last_on_ground ? "On Ground" : "Airborne"}</span>`
+            : `<span class="mono" style="color:var(--text-muted)">${a.last_seen ? fmtTs(a.last_seen) : "Not seen yet"}</span>`;
+          return `
+            <tr class="${a.in_latest_poll ? "clickable" : ""}" ${a.in_latest_poll ? `data-hex="${a.icao_hex}"` : ""}>
+              <td class="mono"><strong>${a.registration}</strong></td>
+              <td class="mono" style="color:var(--text-muted)">${a.fleet_number || "—"}</td>
+              <td><span class="dot" style="background:${typeColor(a.aircraft_type)};margin-right:6px;"></span>${a.sub_type || a.aircraft_type}</td>
+              <td class="mono">${a.seat_config || a.seat_count || "—"}</td>
+              <td><span class="badge ${stClass}">${a.status}</span></td>
+              <td>${liveBadge}</td>
+              <td class="mono">${a.last_callsign || "—"}${a.last_route ? " (" + a.last_route + ")" : ""}</td>
+              <td style="color:var(--text-muted)">${a.remarks ? a.remarks : a.owner}</td>
+            </tr>`;
+        }).join("");
+
+        body.querySelectorAll("tr[data-hex]").forEach(tr => {
+          tr.onclick = () => focusAircraft(tr.dataset.hex);
+        });
+      } else {
+        head.innerHTML = `<tr>
+          <th>Timestamp (UTC)</th><th>Callsign</th><th>Tail</th><th>Type</th><th>Route</th>
+          <th class="num-col">Alt (ft)</th><th class="num-col">GS (kt)</th><th>Position</th>
+        </tr>`;
+        const rows = [...(state.data.recent_pings || [])].reverse()
+          .filter(p => state.typeFilter === "ALL" || p.type === state.typeFilter)
+          .filter(p => !q || `${p.callsign} ${p.reg} ${p.type} ${p.day} ${p.route_codes || ""} ${p.route_iata || ""}`.toLowerCase().includes(q));
+
+        body.innerHTML = rows.map(p => `
+          <tr>
+            <td class="mono" style="color:var(--text-muted)">${fmtTs(p.ts_utc)}</td>
+            <td class="mono"><strong>${p.callsign || "—"}</strong></td>
+            <td class="mono">${p.reg || "—"}</td>
+            <td class="mono">${p.type || "—"}</td>
+            <td class="mono">${p.route_iata || p.route_codes || "—"}</td>
+            <td class="mono num-col">${fmtAlt(p)}</td>
+            <td class="mono num-col">${p.gs != null ? p.gs : "—"}</td>
+            <td class="mono" style="color:var(--text-muted)">${p.lat != null ? p.lat.toFixed(2) + ", " + p.lon.toFixed(2) : "—"}</td>
+          </tr>`).join("");
+      }
+    }
+
+    function renderAll() {
+      renderKPIs();
+      renderSidebar();
+      renderMap();
+      renderTable();
+    }
+
+    async function boot() {
+      applyTheme(state.theme);
+      initMap();
+
+      document.getElementById("theme-toggle").onclick = () => applyTheme(state.theme === "dark" ? "light" : "dark");
+      document.querySelectorAll(".type-btn").forEach(btn => {
+        btn.onclick = () => {
+          state.typeFilter = btn.dataset.type;
+          document.querySelectorAll(".type-btn").forEach(b => b.classList.toggle("active", b === btn));
+          renderMap();
+          renderTable();
+        };
+      });
+      document.getElementById("chk-ground").onchange = e => { state.showGround = e.target.checked; renderMap(); renderTable(); };
+      document.getElementById("chk-trails").onchange = e => { state.showTrails = e.target.checked; renderMap(); };
+      document.getElementById("chk-bases").onchange = e => { state.showBases = e.target.checked; renderMap(); };
+      document.querySelectorAll(".tab-btn").forEach(btn => {
+        btn.onclick = () => {
+          state.tab = btn.dataset.tab;
+          document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b === btn));
+          renderTable();
+        };
+      });
+      document.getElementById("search-input").oninput = e => { state.search = e.target.value; renderTable(); };
+
+      try {
+        const resp = await fetch("./data/summary.json?t=" + Date.now());
+        if (!resp.ok) throw new Error(`HTTP ${resp.status} loading summary.json`);
+        state.data = await resp.json();
+        renderAll();
+      } catch (err) {
+        const box = document.getElementById("error-box");
+        box.style.display = "block";
+        box.textContent = "Could not load telemetry summary (docs/data/summary.json): " + err.message;
+      }
+    }
+
+    boot();
+  </script>
+</body>
+</html>
